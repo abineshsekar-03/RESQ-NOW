@@ -1,0 +1,35 @@
+# Render Blueprint for RESQ-NOW V3 FastAPI Backend
+services:
+  - type: web
+    name: resq-now-api
+    env: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: DEMO_MODE
+        value: "false"
+      - key: STORAGE_MODE
+        value: firestore
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: RESQ_ADMIN_EMAIL
+        sync: false
+      - key: RESQ_ADMIN_PASSWORD
+        sync: false
+      - key: ESP32_API_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: FIREBASE_CREDENTIALS_PATH
+        sync: false
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: ALERT_COOLDOWN_SECONDS
+        value: "30"
+      - key: ALERT_DUPLICATE_RADIUS_METERS
+        value: "150"
