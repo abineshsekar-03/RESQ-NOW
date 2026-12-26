@@ -24,7 +24,7 @@ async def run_tests() -> None:
             assert health.json()["storage_mode"] == "memory_demo"
             assert health.json()["version"] == "3.0.0"
 
-            # 2. Public registration blocks ADMIN role creation
+            # 2. Public registration validation & RBAC checks
             admin_reg = await client.post(
                 "/api/auth/register",
                 json={
@@ -35,6 +35,113 @@ async def run_tests() -> None:
                 },
             )
             assert admin_reg.status_code == 403, f"Expected 403 blocking ADMIN signup, got {admin_reg.status_code}"
+
+            bad_role = await client.post(
+                "/api/auth/register",
+                json={
+                    "full_name": "Bad Role",
+                    "email": "badrole@resqnow.test",
+                    "password": "Password123",
+                    "role": "SUPERUSER",
+                },
+            )
+            assert bad_role.status_code == 422, bad_role.text
+
+            for bad_phone in ["abc", "12345", "1234567890123456789"]:
+                r_phone = await client.post(
+                    "/api/auth/register",
+                    json={
+                        "full_name": "Phone Test",
+                        "email": "phonetest@resqnow.test",
+                        "password": "Password123",
+                        "phone": bad_phone,
+                        "role": "USER",
+                    },
+                )
+                assert r_phone.status_code == 422, f"Expected 422 for phone={bad_phone}, got {r_phone.status_code}"
+
+            for bad_pw in ["123", "      "]:
+                r_pw = await client.post(
+                    "/api/auth/register",
+                    json={
+                        "full_name": "PW Test",
+                        "email": "pwtest@resqnow.test",
+                        "password": bad_pw,
+                        "role": "USER",
+                    },
+                )
+                assert r_pw.status_code == 422, f"Expected 422 for password={bad_pw!r}, got {r_pw.status_code}"
+
+            bad_email = await client.post(
+                "/api/auth/register",
+                json={
+                    "full_name": "Email Test",
+                    "email": "not-an-email",
+                    "password": "Password123",
+                    "role": "USER",
+                },
+            )
+            assert bad_email.status_code == 422, bad_email.text
+
+            # Emergency user registration with empty phone string succeeds cleanly
+            blank_phone_user = await client.post(
+                "/api/auth/register",
+                json={
+                    "full_name": "Citizen Blank Phone",
+                    "email": "citizen.blank@resqnow.test",
+                    "password": "Password123",
+                    "phone": "",
+                    "role": "USER",
+                },
+            )
+            assert blank_phone_user.status_code == 201, blank_phone_user.text
+            assert blank_phone_user.json()["user"]["phone"] is None
+            assert blank_phone_user.json()["user"]["role"] == "USER"
+
+            # Verify persisted account via /api/auth/me
+            me_res = await client.get(
+                "/api/auth/me",
+                headers={"Authorization": f"Bearer {blank_phone_user.json()['access_token']}"},
+            )
+            assert me_res.status_code == 200
+            assert me_res.json()["user"]["email"] == "citizen.blank@resqnow.test"
+
+            # Duplicate email returns 409
+            dup_user = await client.post(
+                "/api/auth/register",
+                json={
+                    "full_name": "Citizen Duplicate",
+                    "email": "CITIZEN.BLANK@resqnow.test",
+                    "password": "Password123",
+                    "role": "USER",
+                },
+            )
+            assert dup_user.status_code == 409, dup_user.text
+
+            # Driver registration without vehicle number rejected (422)
+            drv_no_veh = await client.post(
+                "/api/auth/register",
+                json={
+                    "full_name": "Driver No Veh",
+                    "email": "drvnoveh@resqnow.test",
+                    "password": "Password123",
+                    "role": "DRIVER",
+                },
+            )
+            assert drv_no_veh.status_code == 422, drv_no_veh.text
+
+            # CORS preflight check for Vercel production & preview origins
+            for origin in ["https://resq-now.vercel.app", "https://resq-now-git-main-abineshsekar-03.vercel.app"]:
+                preflight = await client.options(
+                    "/api/auth/register",
+                    headers={
+                        "Origin": origin,
+                        "Access-Control-Request-Method": "POST",
+                        "Access-Control-Request-Headers": "content-type",
+                    },
+                )
+                assert preflight.status_code == 200, f"CORS preflight failed for {origin}: {preflight.status_code}"
+                assert preflight.headers.get("access-control-allow-origin") == origin, preflight.headers
 
             # 3. Login as Admin, Drivers, and Emergency User
             admin_login = await client.post(

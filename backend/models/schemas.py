@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Literal, Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
+PHONE_ALLOWED_REGEX = re.compile(r"^\+?[0-9\s\-().]+$")
 
 
 def utc_now() -> datetime:
@@ -104,6 +108,63 @@ class AuthRegisterRequest(BaseModel):
     vehicle_number: Optional[str] = Field(default=None, max_length=32)
     latitude: float = Field(default=11.0168, ge=-90.0, le=90.0)
     longitude: float = Field(default=76.9558, ge=-180.0, le=180.0)
+
+    @field_validator("full_name")
+    @classmethod
+    def validate_full_name(cls, v: str) -> str:
+        cleaned = v.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Full name must be at least 2 characters.")
+        return cleaned
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        cleaned = v.strip().lower()
+        if not EMAIL_REGEX.match(cleaned):
+            raise ValueError("Please enter a valid email address.")
+        return cleaned
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, v: str) -> str:
+        if len(v) < 6:
+            raise ValueError("Password must be at least 6 characters long.")
+        if not v.strip():
+            raise ValueError("Password cannot be blank or whitespace only.")
+        return v
+
+    @field_validator("phone")
+    @classmethod
+    def validate_phone(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            return None
+        if not PHONE_ALLOWED_REGEX.match(cleaned):
+            raise ValueError("Phone number can only contain digits, spaces, +, -, and parentheses.")
+        digits = re.sub(r"\D", "", cleaned)
+        if len(digits) < 7 or len(digits) > 15:
+            raise ValueError("Phone number must contain between 7 and 15 digits.")
+        return cleaned
+
+    @field_validator("vehicle_number")
+    @classmethod
+    def validate_vehicle_number(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip().upper()
+        return cleaned or None
+
+    @model_validator(mode="after")
+    def validate_driver_fields(self) -> "AuthRegisterRequest":
+        if self.role == UserRole.DRIVER:
+            if not self.vehicle_number or len(self.vehicle_number) < 3:
+                raise ValueError(
+                    "Ambulance vehicle number (at least 3 characters) is required for driver registration."
+                )
+        return self
 
 
 class AuthLoginRequest(BaseModel):

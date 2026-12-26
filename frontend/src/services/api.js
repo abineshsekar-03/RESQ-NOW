@@ -1,6 +1,64 @@
 import axios from 'axios'
 
-const baseURL = import.meta.env.VITE_API_URL || ''
+const rawBaseURL = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '')
+const baseURL = rawBaseURL
+
+export function getApiBaseUrl() {
+  return baseURL
+}
+
+/**
+ * Convert Axios / FastAPI / Pydantic / CORS / timeout errors into a clear human-readable message.
+ * Never returns raw objects or crashes React JSX when FastAPI returns 422 detail arrays.
+ */
+export function extractApiError(err, fallback = 'Request failed. Please try again.') {
+  if (!err) return fallback
+
+  if (err.code === 'ECONNABORTED' || String(err.message || '').toLowerCase().includes('timeout')) {
+    return 'The server took too long to respond (it may be waking up). Please wait a few seconds and try again.'
+  }
+
+  const res = err.response
+  if (!res) {
+    return 'Unable to reach the backend server. Please check your internet connection, API URL configuration, or CORS settings.'
+  }
+
+  const contentType = String(res.headers?.['content-type'] || '')
+  if (typeof res.data === 'string') {
+    if (contentType.includes('text/html') || res.data.trim().startsWith('<!doctype') || res.data.trim().startsWith('<html')) {
+      return 'Backend API URL is misconfigured (received HTML instead of JSON). Verify VITE_API_URL points to your Render backend.'
+    }
+    if (res.data.trim()) return res.data.trim().slice(0, 220)
+  }
+
+  const detail = res.data?.detail
+  if (typeof detail === 'string' && detail.trim()) {
+    return detail.trim()
+  }
+  if (Array.isArray(detail) && detail.length > 0) {
+    const msgs = detail
+      .map((item) => {
+        if (typeof item === 'string') return item
+        const rawMsg = String(item?.msg || '').replace(/^Value error,\s*/i, '')
+        const loc = Array.isArray(item?.loc) ? item.loc[item.loc.length - 1] : null
+        if (loc && loc !== 'body' && !rawMsg.toLowerCase().includes(String(loc).toLowerCase())) {
+          const prettyField = String(loc).replaceAll('_', ' ')
+          return `${prettyField.charAt(0).toUpperCase() + prettyField.slice(1)}: ${rawMsg}`
+        }
+        return rawMsg
+      })
+      .filter(Boolean)
+    if (msgs.length > 0) return msgs.join(' · ')
+  }
+
+  if (res.status === 405) {
+    return 'Registration endpoint rejected this request (HTTP 405). Verify VITE_API_URL points to the FastAPI backend.'
+  }
+  if (res.status >= 500) {
+    return `Server error (HTTP ${res.status}). Please check backend logs and try again shortly.`
+  }
+  return err.message || fallback
+}
 
 const TOKEN_KEYS = {
   access: 'resqnow_access_token',
@@ -43,7 +101,7 @@ export function clearAuthTokens() {
 
 export const api = axios.create({
   baseURL,
-  timeout: 15000,
+  timeout: 45000,
   headers: { 'Content-Type': 'application/json' },
 })
 

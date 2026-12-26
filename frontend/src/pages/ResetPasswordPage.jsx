@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { AlertCircle, ArrowLeft, CheckCircle2, Eye, EyeOff, Loader2, Lock } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
-import { authResetPassword } from '../services/api'
+import { authResetPassword, extractApiError } from '../services/api'
 
 export default function ResetPasswordPage() {
   const [searchParams] = useSearchParams()
@@ -26,7 +26,7 @@ export default function ResetPasswordPage() {
       await authResetPassword(token.trim(), newPassword)
       setDone(true)
     } catch (err) {
-      setError(err.response?.data?.detail || 'Reset failed. Token may be invalid or expired.')
+      setError(extractApiError(err, 'Reset failed. Token may be invalid or expired.'))
     } finally {
       setLoading(false)
     }

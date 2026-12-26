@@ -47,12 +47,18 @@ cors_origins_env = os.getenv(
     "CORS_ORIGINS",
     "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://localhost:3000",
 )
-allowed_origins = [o.strip() for o in cors_origins_env.split(",") if o.strip()]
+# Strip whitespace AND trailing slashes so origins match browser Origin headers reliably
+allowed_origins = [o.strip().rstrip("/") for o in cors_origins_env.split(",") if o.strip()]
+cors_origin_regex = os.getenv(
+    "CORS_ORIGIN_REGEX",
+    r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$|^https://resq-?now(-[a-z0-9-]+)?\.vercel\.app$",
+)
+logger.info("CORS configured: allowed_origins=%s regex=%s", allowed_origins, cors_origin_regex)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
-    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
+    allow_origin_regex=cors_origin_regex,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

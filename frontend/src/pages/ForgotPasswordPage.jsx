@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowLeft, CheckCircle2, Loader2, Mail } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
-import { authForgotPassword } from '../services/api'
+import { authForgotPassword, extractApiError } from '../services/api'
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('')
@@ -18,7 +18,7 @@ export default function ForgotPasswordPage() {
       const res = await authForgotPassword(email.trim())
       setResult(res)
     } catch (err) {
-      setError(err.response?.data?.detail || 'Could not initiate password reset.')
+      setError(extractApiError(err, 'Could not initiate password reset.'))
     } finally {
       setLoading(false)
     }

@@ -12,6 +12,10 @@ import {
 } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import { useAuth } from '../context/AuthContext'
+import { extractApiError } from '../services/api'
+
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/
+const PHONE_ALLOWED_RE = /^\+?[0-9\s\-().]+$/
 
 export default function RegisterPage() {
   const { register } = useAuth()
@@ -30,15 +34,49 @@ export default function RegisterPage() {
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
+
+    const cleanName = fullName.trim()
+    const cleanEmail = email.trim().toLowerCase()
+    const cleanPhone = phone.trim()
+    const cleanVehicle = vehicleNumber.trim().toUpperCase()
+
+    if (cleanName.length < 2) {
+      setError('Full name must be at least 2 characters.')
+      return
+    }
+    if (!EMAIL_RE.test(cleanEmail)) {
+      setError('Please enter a valid email address.')
+      return
+    }
+    if (cleanPhone) {
+      if (!PHONE_ALLOWED_RE.test(cleanPhone)) {
+        setError('Phone number can only contain digits, spaces, +, -, and parentheses.')
+        return
+      }
+      const digits = cleanPhone.replace(/\D/g, '')
+      if (digits.length < 7 || digits.length > 15) {
+        setError('Phone number must contain between 7 and 15 digits.')
+        return
+      }
+    }
+    if (password.length < 6 || !password.trim()) {
+      setError('Password must be at least 6 non-whitespace characters.')
+      return
+    }
+    if (role === 'DRIVER' && cleanVehicle.length < 3) {
+      setError('Ambulance vehicle number (at least 3 characters) is required for driver registration.')
+      return
+    }
+
     setLoading(true)
     try {
       const payload = {
-        full_name: fullName.trim(),
-        email: email.trim(),
-        phone: phone.trim() || undefined,
+        full_name: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone || null,
         password,
         role,
-        vehicle_number: role === 'DRIVER' ? vehicleNumber.trim().toUpperCase() : undefined,
+        vehicle_number: role === 'DRIVER' ? cleanVehicle : null,
       }
       const data = await register(payload)
       if (data.user?.role === 'DRIVER') {
@@ -47,7 +85,7 @@ export default function RegisterPage() {
         navigate('/report', { replace: true })
       }
     } catch (err) {
-      setError(err.response?.data?.detail || 'Registration failed. Please review your details.')
+      setError(extractApiError(err, 'Unable to complete registration. Please try again.'))
     } finally {
       setLoading(false)
     }

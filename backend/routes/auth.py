@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import logging
 import secrets
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
+
+logger = logging.getLogger("resqnow.auth.routes")
 
 from database import get_store, hash_password, verify_password
 from models.schemas import (
@@ -72,62 +75,79 @@ async def register(req: AuthRegisterRequest) -> AuthResponse:
     - DRIVER accounts are created with verification_status='pending' until approved by Admin.
     """
     if req.role == UserRole.ADMIN:
+        logger.warning("Blocked unauthorized public ADMIN registration attempt.")
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin accounts must be provisioned securely via server environment variables.",
+            detail="Admin accounts cannot be created via public registration.",
         )
 
     store = get_store()
     email_norm = req.email.strip().lower()
     existing_user, _ = await store.get_user_by_email(email_norm)
-    if existing_user:
+    existing_amb, _ = await store.get_ambulance_by_email(email_norm)
+    if existing_user or existing_amb:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="An account with this email already exists.",
+            detail="An account with this email already exists. Try signing in instead.",
         )
 
-    pw_hash = hash_password(req.password)
-    amb_id: Optional[str] = None
-    ver_status = DriverVerificationStatus.APPROVED
+    try:
+        pw_hash = hash_password(req.password)
+        amb_id: Optional[str] = None
+        ver_status = DriverVerificationStatus.APPROVED
 
-    if req.role == UserRole.DRIVER:
-        if not req.vehicle_number or not req.vehicle_number.strip():
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Vehicle number is required for ambulance driver registration.",
+        if req.role == UserRole.DRIVER:
+            if not req.vehicle_number or len(req.vehicle_number.strip()) < 3:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Vehicle number (at least 3 characters) is required for ambulance driver registration.",
+                )
+            ver_status = DriverVerificationStatus.PENDING
+            amb_id = f"AMB-{secrets.randbelow(799) + 200}-{secrets.token_hex(1).upper()}"
+            amb = AmbulanceRecord(
+                ambulance_id=amb_id,
+                driver_name=req.full_name.strip(),
+                email=email_norm,
+                phone=(req.phone or "Not provided").strip(),
+                vehicle_number=req.vehicle_number.strip().upper(),
+                availability=AvailabilityStatus.BUSY,  # Cannot receive dispatches until approved
+                latitude=req.latitude,
+                longitude=req.longitude,
+                location_source=LocationSource.SIMULATED,
+                location_label="Registered Unit (Pending Approval)",
+                verification_status=DriverVerificationStatus.PENDING,
+                is_demo_account=False,
             )
-        ver_status = DriverVerificationStatus.PENDING
-        amb_id = f"AMB-{secrets.randbelow(799) + 200}-{secrets.token_hex(1).upper()}"
-        amb = AmbulanceRecord(
-            ambulance_id=amb_id,
-            driver_name=req.full_name.strip(),
-            email=email_norm,
-            phone=(req.phone or "Not provided").strip(),
-            vehicle_number=req.vehicle_number.strip().upper(),
-            availability=AvailabilityStatus.BUSY,  # Cannot receive dispatches until approved
-            latitude=req.latitude,
-            longitude=req.longitude,
-            location_source=LocationSource.SIMULATED,
-            location_label="Registered Unit (Pending Approval)",
-            verification_status=DriverVerificationStatus.PENDING,
-            is_demo_account=False,
-        )
-        saved_amb = await store.create_ambulance(amb, pw_hash)
-        await ws_manager.broadcast("ambulance_updated", {"ambulance": saved_amb.model_dump()})
+            saved_amb = await store.create_ambulance(amb, pw_hash)
+            await ws_manager.broadcast("ambulance_updated", {"ambulance": saved_amb.model_dump()})
 
-    user = UserRecord(
-        user_id=f"USR-{secrets.token_hex(4).upper()}",
-        full_name=req.full_name.strip(),
-        email=email_norm,
-        role=req.role,
-        phone=req.phone.strip() if req.phone else None,
-        ambulance_id=amb_id,
-        verification_status=ver_status,
-        is_demo_account=False,
-        created_at=utc_now_iso(),
-    )
-    saved_user = await store.create_user(user, pw_hash)
-    return await _issue_session_response(saved_user)
+        user = UserRecord(
+            user_id=f"USR-{secrets.token_hex(4).upper()}",
+            full_name=req.full_name.strip(),
+            email=email_norm,
+            role=req.role,
+            phone=req.phone.strip() if req.phone else None,
+            ambulance_id=amb_id,
+            verification_status=ver_status,
+            is_demo_account=False,
+            created_at=utc_now_iso(),
+        )
+        saved_user = await store.create_user(user, pw_hash)
+        logger.info(
+            "Registered new account (role=%s, verification=%s, storage=%s).",
+            saved_user.role.value,
+            saved_user.verification_status.value,
+            store.mode_name,
+        )
+        return await _issue_session_response(saved_user)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Registration failed (role=%s, storage=%s): %s", req.role.value, store.mode_name, type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to create your account right now due to a server storage error. Please try again shortly.",
+        )
 
 
 @router.post("/login", response_model=AuthResponse)

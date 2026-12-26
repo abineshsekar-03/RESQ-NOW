@@ -48,8 +48,17 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener('resqnow:session-expired', onExpired)
   }, [hydrateSession])
 
+  const assertValidAuthResponse = (data) => {
+    if (!data || typeof data !== 'object' || !data.access_token || !data.user) {
+      throw new Error(
+        'Backend API URL appears misconfigured (unexpected response format). Please verify VITE_API_URL points to your Render API.'
+      )
+    }
+    return data
+  }
+
   const login = useCallback(async (email, password) => {
-    const data = await authLogin({ email, password })
+    const data = assertValidAuthResponse(await authLogin({ email, password }))
     saveAuthTokens(data.access_token, data.refresh_token)
     setUser(data.user)
     setAmbulance(data.ambulance || null)
@@ -57,7 +66,7 @@ export function AuthProvider({ children }) {
   }, [])
 
   const register = useCallback(async (payload) => {
-    const data = await authRegister(payload)
+    const data = assertValidAuthResponse(await authRegister(payload))
     saveAuthTokens(data.access_token, data.refresh_token)
     setUser(data.user)
     setAmbulance(data.ambulance || null)

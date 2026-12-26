@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import { useAuth } from '../context/AuthContext'
-import { fetchDemoAccounts } from '../services/api'
+import { extractApiError, fetchDemoAccounts } from '../services/api'
 
 export default function LoginPage() {
   const { login, isAuthenticated, user } = useAuth()
@@ -56,7 +56,7 @@ export default function LoginPage() {
       const fallback = role === 'ADMIN' ? '/admin' : role === 'DRIVER' ? '/driver' : '/report'
       navigate(nextPath || fallback, { replace: true })
     } catch (err) {
-      setError(err.response?.data?.detail || 'Invalid credentials or server unreachable.')
+      setError(extractApiError(err, 'Invalid credentials or server unreachable.'))
     } finally {
       setLoading(false)
     }
